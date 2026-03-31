@@ -1,0 +1,40 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+:root {
+  --brand: #4361ee;
+}
+
+html, body {
+  height: 100%;
+}
+
+/* Custom scrollbar */
+::-webkit-scrollbar { width: 6px; }
+::-webkit-scrollbar-track { background: transparent; }
+::-webkit-scrollbar-thumb { background: #d1d5db; border-radius: 3px; }
+::-webkit-scrollbar-thumb:hover { background: #9ca3af; }
+
+/* Markdown tables */
+.prose table {
+  @apply w-full text-sm border-collapse my-3;
+}
+.prose th {
+  @apply bg-gray-100 text-left px-3 py-2 font-semibold border border-gray-200;
+}
+.prose td {
+  @apply px-3 py-2 border border-gray-200;
+}
+.prose tr:nth-child(even) td {
+  @apply bg-gray-50;
+}
+
+/* Tool call pill animation */
+@keyframes pulse-soft {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.5; }
+}
+.tool-running {
+  animation: pulse-soft 1.2s ease-in-out infinite;
+}
