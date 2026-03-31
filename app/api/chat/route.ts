@@ -1,19 +1,53 @@
 import Anthropic from "@anthropic-ai/sdk";
 import { NextRequest } from "next/server";
-import { buildSystemPrompt, type SearchConfig } from "@/lib/prompts";
+import { SearchConfig } from "@/lib/prompts";
 import { TOOLS, executeTool } from "@/lib/tools";
+import { StageId, getStage, MODEL_IDS } from "@/lib/stages";
+import {
+  scoutPrompt,
+  researchPrompt,
+  designerPrompt,
+  inspectorPrompt,
+  appraisalPrompt,
+} from "@/lib/personas";
 
 export const runtime = "nodejs";
-export const maxDuration = 120; // 2-minute timeout for deep searches
+export const maxDuration = 120;
 
 const client = new Anthropic({ apiKey: process.env.ANTHROPIC_API_KEY });
-const MODEL = process.env.CLAUDE_MODEL || "claude-haiku-4-5-20251001";
-const MAX_TOOL_ROUNDS = 6; // prevents runaway loops
 
-// ─── SSE helpers ─────────────────────────────────────────────────────────────
+// ─── System prompt selector ───────────────────────────────────────────────────
+
+function buildSystemPrompt(stage: StageId, config: SearchConfig): string {
+  switch (stage) {
+    case 1: return scoutPrompt(config);
+    case 2: return researchPrompt(config);
+    case 3: return designerPrompt(config);
+    case 4: return inspectorPrompt(config);
+    case 5: return appraisalPrompt(config);
+  }
+}
+
+// ─── SSE helpers ──────────────────────────────────────────────────────────────
 
 function sseEvent(data: object): string {
   return `data: ${JSON.stringify(data)}\n\n`;
+}
+
+// ─── Types ────────────────────────────────────────────────────────────────────
+
+interface ImageBlock {
+  type: "image";
+  source: {
+    type: "base64";
+    media_type: "image/jpeg" | "image/png" | "image/webp" | "image/gif";
+    data: string;
+  };
+}
+
+interface ApiMessage {
+  role: "user" | "assistant";
+  content: string | Array<ImageBlock | { type: "text"; text: string }>;
 }
 
 // ─── Route handler ────────────────────────────────────────────────────────────
@@ -23,10 +57,13 @@ export async function POST(req: NextRequest) {
   const {
     messages,
     config,
-    isFollowUp = false,
+    stage = 1,
+    images = [],
   }: {
-    messages: Anthropic.MessageParam[];
+    messages: ApiMessage[];
     config: SearchConfig;
+    stage: StageId;
+    images?: string[]; // base64 data URLs
     isFollowUp?: boolean;
   } = body;
 
@@ -37,7 +74,13 @@ export async function POST(req: NextRequest) {
     );
   }
 
-  const systemPrompt = buildSystemPrompt(config);
+  const stageConfig = getStage(stage);
+  const modelKey = stageConfig.model;
+  const modelId = (process.env.CLAUDE_MODEL && stage === 1)
+    ? process.env.CLAUDE_MODEL
+    : MODEL_IDS[modelKey];
+  const maxToolRounds = stageConfig.toolRounds;
+  const systemPrompt = buildSystemPrompt(stage, config);
 
   const encoder = new TextEncoder();
 
@@ -48,53 +91,76 @@ export async function POST(req: NextRequest) {
       };
 
       try {
-        // Agentic loop: Claude → tool calls → results → Claude → ...
-        const conversationMessages: Anthropic.MessageParam[] = [...messages];
+        // Build conversation messages — inject images into the last user message if provided
+        const conversationMessages: Anthropic.MessageParam[] = messages.map((m, idx) => {
+          const isLastUser = m.role === "user" && idx === messages.length - 1;
+
+          if (isLastUser && images.length > 0) {
+            // Build content array with images + text
+            const imageBlocks: Anthropic.ImageBlockParam[] = images.map((dataUrl) => {
+              const [meta, data] = dataUrl.split(",");
+              const mediaType = (meta.match(/data:(.*?);/)?.[1] ?? "image/jpeg") as
+                | "image/jpeg"
+                | "image/png"
+                | "image/webp"
+                | "image/gif";
+              return {
+                type: "image" as const,
+                source: { type: "base64" as const, media_type: mediaType, data },
+              };
+            });
+
+            const textContent = typeof m.content === "string" ? m.content : "";
+            return {
+              role: "user" as const,
+              content: [
+                ...imageBlocks,
+                { type: "text" as const, text: textContent },
+              ],
+            };
+          }
+
+          return {
+            role: m.role,
+            content: typeof m.content === "string" ? m.content : JSON.stringify(m.content),
+          };
+        });
+
         let round = 0;
 
-        while (round < MAX_TOOL_ROUNDS) {
+        while (round < maxToolRounds) {
           round++;
 
-          // ── Stream this Claude turn ──
           const claudeStream = client.messages.stream({
-            model: MODEL,
-            max_tokens: 2048,
+            model: modelId,
+            max_tokens: 4096,
             system: systemPrompt,
             messages: conversationMessages,
             tools: TOOLS,
           });
 
-          let fullText = "";
-
-          // Stream text deltas in real time
           claudeStream.on("text", (text) => {
-            fullText += text;
             enqueue({ type: "text_delta", text });
           });
 
-          // Wait for the full response
           const response = await claudeStream.finalMessage();
 
-          // ── End of turn: check stop reason ──
           if (response.stop_reason === "end_turn") {
             enqueue({ type: "done" });
             break;
           }
 
           if (response.stop_reason === "tool_use") {
-            // Add Claude's response (which includes tool_use blocks) to history
             conversationMessages.push({
               role: "assistant",
               content: response.content,
             });
 
-            // Execute all tool calls in this turn
             const toolResults: Anthropic.ToolResultBlockParam[] = [];
 
             for (const block of response.content) {
               if (block.type !== "tool_use") continue;
 
-              // Tell the client which tool is running
               enqueue({
                 type: "tool_call",
                 toolName: block.name,
@@ -116,21 +182,19 @@ export async function POST(req: NextRequest) {
               enqueue({ type: "tool_done", toolName: block.name });
             }
 
-            // Feed tool results back to Claude
             conversationMessages.push({
               role: "user",
               content: toolResults,
             });
 
-            continue; // next round
+            continue;
           }
 
-          // Unexpected stop reason
           enqueue({ type: "done" });
           break;
         }
 
-        if (round >= MAX_TOOL_ROUNDS) {
+        if (round >= maxToolRounds) {
           enqueue({
             type: "error",
             message: "Maximum search depth reached. Results above reflect what was found.",

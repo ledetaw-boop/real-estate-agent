@@ -2,7 +2,7 @@ import type { Metadata } from "next";
 import "./globals.css";
 
 export const metadata: Metadata = {
-  title: "RealSearch — AI Real Estate Agent",
+  title: "Scout — AI Buyer Advocate",
   description: "Find homes and rentals anywhere in the US with AI-powered search.",
 };
 

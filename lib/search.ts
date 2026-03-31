@@ -105,8 +105,8 @@ function parseDuckDuckGoHtml(html: string, limit: number): string {
   const results: string[] = [];
 
   // Match result blocks: title, url, snippet
-  const titleRe = /<a class="result__a"[^>]*href="([^"]*)"[^>]*>([\s\S]*?)<\/a>/g;
-  const snippetRe = /<a class="result__snippet"[^>]*>([\s\S]*?)<\/a>/g;
+  const titleRe = /<a[^>]*class="result__a"[^>]*href="([^"]*)"[^>]*>([\s\S]*?)<\/a>/g;
+  const snippetRe = /<a[^>]*class="result__snippet"[^>]*>([\s\S]*?)<\/a>/g;
 
   const titleMatches: RegExpExecArray[] = [];
   const snippetMatches: RegExpExecArray[] = [];

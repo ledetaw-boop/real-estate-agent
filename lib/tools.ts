@@ -1,19 +1,20 @@
 import Anthropic from "@anthropic-ai/sdk";
 import { searchWeb, fetchPage } from "./search";
 
-// ─── Tool definitions (sent to Claude) ───────────────────────────────────────
+// ─── Tool definitions ─────────────────────────────────────────────────────────
 
 export const TOOLS: Anthropic.Tool[] = [
   {
     name: "search_web",
     description:
-      "Search the web for real estate listings or market data. Use specific queries like 'Zillow 2BR 2BA rental Chicago IL 60614 under $3500'. Returns a list of URLs and snippets.",
+      "Search the web for real estate listings, market data, tax records, comps, or local information. Use specific queries: include location, price range, property type, and the platform. Returns URLs and snippets.",
     input_schema: {
       type: "object",
       properties: {
         query: {
           type: "string",
-          description: "The search query. Be specific: include location, price, beds/baths, and the platform (Zillow, Redfin, Apartments.com).",
+          description:
+            "Specific search query. Examples: 'Zillow 2BR rental Austin TX under $2500', '123 Main St Chicago property tax Cook County assessor', 'comparable sales Lincoln Park Chicago 2BR condo closed 2024'",
         },
         num_results: {
           type: "number",
@@ -26,19 +27,24 @@ export const TOOLS: Anthropic.Tool[] = [
   {
     name: "fetch_page",
     description:
-      "Fetch and read the content of a specific URL (listing page, market trends page, etc.). Strips ads and boilerplate — returns clean text. Use this to get full listing details after finding URLs via search_web.",
+      "Fetch and read the full text content of a URL — listing page, tax record page, Walk Score, market data page, etc. Strips ads and boilerplate. Returns clean text for analysis.",
     input_schema: {
       type: "object",
       properties: {
         url: {
           type: "string",
-          description: "The full URL to fetch.",
+          description: "Full URL to fetch.",
         },
       },
       required: ["url"],
     },
   },
 ];
+
+export const TOOL_LABELS: Record<string, { label: string; icon: string }> = {
+  search_web: { label: "Searching listings", icon: "search" },
+  fetch_page: { label: "Reading page details", icon: "page" },
+};
 
 // ─── Tool execution ───────────────────────────────────────────────────────────
 
